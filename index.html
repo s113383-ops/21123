@@ -1,0 +1,270 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <title>翡翠大亨：原石切割戰</title>
+    <style>
+        body { margin: 0; padding: 0; background-color: #0A1A10; /* 暗綠絲絨底色 */ color: #DDFFDD; font-family: 'Segoe UI', sans-serif; display: flex; justify-content: center; align-items: center; height: 100vh; overflow: hidden; user-select: none; }
+        canvas { background-color: #112215; border: 2px solid #224422; cursor: crosshair; }
+    </style>
+</head>
+<body oncontextmenu="return false;">
+<canvas id="gameCanvas" width="480" height="700"></canvas>
+<script>
+    const canvas = document.getElementById('gameCanvas');
+    const ctx = canvas.getContext('2d');
+
+    let gameState = 0; let score = 0; let level = 1; let hp = 5; let transitionTimer = 0;
+    
+    // 翡翠暴風系統變數
+    let jadeStormCount = 0; 
+    let hitCombo = 0;  // 切割機連擊要求
+    let stormDebris = []; // 儲存風暴碎片
+
+    let mouseX = canvas.width/2, mouseY = 0;
+    const keys = {ArrowUp:false, ArrowDown:false, ArrowLeft:false, ArrowRight:false, w:false, a:false, s:false, d:false, " ":false, c:false};
+
+    const player = {
+        x: canvas.width / 2, y: canvas.height - 80, width: 35, height: 35, speed: 6, angle: 0, cooldown: 0,
+        update: function() {
+            if ((keys.ArrowUp || keys.w) && this.y - this.height/2 > 0) this.y -= this.speed;
+            if ((keys.ArrowDown || keys.s) && this.y + this.height/2 < canvas.height) this.y += this.speed;
+            if ((keys.ArrowLeft || keys.a) && this.x - this.width/2 > 0) this.x -= this.speed;
+            if ((keys.ArrowRight || keys.d) && this.x + this.width/2 < canvas.width) this.x += this.speed;
+            this.angle = Math.atan2(mouseY - this.y, mouseX - this.x);
+            if (this.cooldown > 0) this.cooldown--;
+        },
+        draw: function() {
+            ctx.save(); ctx.translate(this.x, this.y); ctx.rotate(this.angle + Math.PI/2); 
+            // 繪製放大鏡/切割機
+            ctx.strokeStyle = "#CCCCCC"; ctx.lineWidth = 4;
+            ctx.beginPath(); ctx.arc(0, -5, 12, 0, Math.PI*2); ctx.stroke(); // 鏡片外框
+            ctx.fillStyle = "rgba(0, 255, 255, 0.3)"; ctx.fill(); // 鏡片反光
+            ctx.fillStyle = "#885522"; ctx.fillRect(-3, 7, 6, 15); // 木頭握柄
+            ctx.restore();
+        },
+        shoot: function() {
+            // 【C同學核心改動：短射程連發切割射線】
+            if (this.cooldown <= 0) {
+                bullets.push({x: this.x, y: this.y, width: 4, height: 10, speed: 18, angle: this.angle, life: 25 }); // life 限制射程
+                this.cooldown = 3; // 允許連發，但有極短冷卻
+            }
+        },
+        fireStorm: function() {
+            // 【C同學核心改動：翡翠碎片風暴】
+            if (jadeStormCount > 0) {
+                jadeStormCount--;
+                // 產生 30 個隨機下落的翡翠碎片
+                for(let i=0; i<30; i++){
+                    stormDebris.push({
+                        x: Math.random() * canvas.width, 
+                        y: -Math.random() * 200, 
+                        size: Math.random() * 15 + 10, 
+                        speedY: Math.random() * 10 + 5,
+                        speedX: (Math.random() - 0.5) * 4
+                    });
+                }
+            }
+        }
+    };
+
+    const bossConfigs = [
+        { maxHp: 80, speedX: 1.5, speedY: 0.2, color: "#555555", name: "頑固粗石" }, 
+        { maxHp: 120, speedX: 2.5, speedY: 0.3, color: "#447744", name: "裂紋半明料" }, 
+        { maxHp: 180, speedX: 3.5, speedY: 0.4, color: "#00FF00", name: "帝王綠魔石" }  
+    ];
+    
+    const boss = { active: false, index: 0, x: canvas.width/2, y: -100, width: 120, height: 120, hp: 50, maxHp: 50, speedX: 2.0, speedY: 0.2, color: "#555555" };
+
+    function initBoss(index) {
+        let cfg = bossConfigs[index]; boss.active = true; boss.index = index; boss.maxHp = cfg.maxHp; boss.hp = cfg.maxHp;
+        boss.speedX = cfg.speedX; boss.speedY = cfg.speedY; boss.color = cfg.color;
+        boss.x = canvas.width / 2; boss.y = -100; bullets = []; 
+    }
+
+    window.addEventListener('mousemove', (e) => { let rect = canvas.getBoundingClientRect(); mouseX = e.clientX - rect.left; mouseY = e.clientY - rect.top; });
+    
+    // 【C同學改動：支援滑鼠按住連發】
+    let isMouseDown = false;
+    canvas.addEventListener('mousedown', (e) => { 
+        if (gameState === 1) { 
+            if (e.button === 0) isMouseDown = true; 
+            if (e.button === 2) player.fireStorm(); 
+        } 
+    });
+    canvas.addEventListener('mouseup', (e) => { if (e.button === 0) isMouseDown = false; });
+
+    window.addEventListener('keydown', (e) => {
+        if (gameState === 1) { if (e.key === " ") isMouseDown = true; if (e.key === "c" && !keys["c"]) player.fireStorm(); }
+        if (keys.hasOwnProperty(e.key)) keys[e.key] = true;
+        if (e.key === "Enter") if (gameState === 0 || gameState === 2 || gameState === 4) startGame();
+    });
+    window.addEventListener('keyup', (e) => { 
+        if (e.key === " ") isMouseDown = false;
+        if(keys.hasOwnProperty(e.key)) keys[e.key] = false; 
+    });
+
+    let bullets = [], enemies = []; 
+
+    function spawnEnemy() {
+        if (level === 3 || enemies.length >= 3) return; // 原石稍微多一點點，因為可以連發
+        let spawnRate = level === 1 ? 0.02 : 0.03; 
+        if (Math.random() < spawnRate) {
+            let size = Math.random() * 20 + 35; 
+            let type = 1; if (level >= 2 && Math.random() < 0.4) type = 2; 
+            let startX = Math.random() * (canvas.width - size * 2) + size;
+            let enemySpeed = Math.random() * 1.0 + 1.0; // 原石下落比較慢
+            enemies.push({ x: startX, startX: startX, y: -size, width: size, height: size, speed: enemySpeed, type: type, angle: 0 });
+        }
+    }
+
+    function drawEnemy(e) {
+        ctx.beginPath();
+        if (e.type === 1) { ctx.fillStyle = "#666666"; ctx.moveTo(e.x, e.y-e.height/2); ctx.lineTo(e.x+e.width/2, e.y); ctx.lineTo(e.x+e.width/4, e.y+e.height/2); ctx.lineTo(e.x-e.width/4, e.y+e.height/2); ctx.lineTo(e.x-e.width/2, e.y); } // 灰色不規則原石
+        else if (e.type === 2) { ctx.fillStyle = "#558855"; ctx.moveTo(e.x-e.width/2, e.y-e.height/2); ctx.lineTo(e.x+e.width/2, e.y-e.height/2); ctx.lineTo(e.x, e.y+e.height/2); } // 帶綠的倒三角石
+        ctx.fill();
+    }
+
+    function isColliding(r1, r2) { return r1.x - r1.width/2 < r2.x + r2.width/2 && r1.x + r1.width/2 > r2.x - r2.width/2 && r1.y - r1.height/2 < r2.y + r2.height/2 && r1.y + r1.height/2 > r2.y - r2.height/2; }
+    
+    // 風暴碎片碰撞 (大範圍圓形)
+    function isDebrisColliding(debris, target) {
+        return debris.x - debris.size/2 < target.x + target.width/2 && debris.x + debris.size/2 > target.x - target.width/2 && debris.y - debris.size/2 < target.y + target.height/2 && debris.y + debris.size/2 > target.y - target.height/2;
+    }
+
+    function startGame() { gameState = 1; score = 0; level = 1; hp = 5; jadeStormCount = 0; hitCombo = 0; player.x = canvas.width/2; player.y = canvas.height-80; bullets = []; enemies = []; stormDebris = []; boss.active = false; isMouseDown = false; }
+
+    function checkLevelProgress() {
+        if (level === 1 && score >= 100) { level=2; gameState=3; transitionTimer=100; bullets=[]; enemies=[]; }
+        else if (level === 2 && score >= 150) { level=3; gameState=3; transitionTimer=120; bullets=[]; enemies=[]; initBoss(0); }
+    }
+
+    function gameLoop() {
+        ctx.fillStyle = "#112215"; ctx.fillRect(0, 0, canvas.width, canvas.height); 
+
+        if (gameState === 0) { 
+            ctx.fillStyle="#00FF88"; ctx.textAlign="center"; ctx.font="35px sans-serif"; ctx.fillText("翡翠大亨：原石切割戰", canvas.width/2, canvas.height/2-20); 
+            ctx.font="18px sans-serif"; ctx.fillText("按下 [Enter] 開始切石", canvas.width/2, canvas.height/2+30); 
+            ctx.fillText("按住左鍵連發切割 | 右鍵翡翠風暴", canvas.width/2, canvas.height/2 + 70); 
+        } 
+        else if (gameState === 1) {
+            player.update(); player.draw(); spawnEnemy();
+            
+            if (isMouseDown) player.shoot(); // 按住連發邏輯
+
+            // 處理風暴碎片
+            for (let i = stormDebris.length - 1; i >= 0; i--) {
+                let debris = stormDebris[i];
+                debris.x += debris.speedX; debris.y += debris.speedY;
+                
+                ctx.fillStyle = "#00FF88"; // 亮綠色翡翠碎片
+                ctx.fillRect(debris.x - debris.size/2, debris.y - debris.size/2, debris.size, debris.size);
+                
+                for (let j = enemies.length - 1; j >= 0; j--) {
+                    if (isDebrisColliding(debris, enemies[j])) { enemies.splice(j, 1); score += 10; checkLevelProgress(); }
+                }
+                if (boss.active && isDebrisColliding(debris, boss)) {
+                    boss.hp -= 2; // 碎片打王傷害
+                    score += 2;
+                    if (boss.hp <= 0) handleBossDeath();
+                    // 碎片擊中 Boss 後消失
+                    stormDebris.splice(i, 1);
+                    continue; // 避免 splice 衝突
+                }
+                if (debris.y > canvas.height + 50) stormDebris.splice(i, 1);
+            }
+
+            // 處理切割射線 (壽命短)
+            for (let i = bullets.length - 1; i >= 0; i--) {
+                let b = bullets[i]; b.x += Math.cos(b.angle) * b.speed; b.y += Math.sin(b.angle) * b.speed; b.life--;
+                
+                ctx.fillStyle = "#FF3300"; // 高溫紅色切割線
+                ctx.fillRect(b.x-b.width/2, b.y-b.height/2, b.width, b.height);
+                
+                if (b.life <= 0 || b.x < -50 || b.x > canvas.width+50 || b.y < -50 || b.y > canvas.height+50) { 
+                    hitCombo = 0; bullets.splice(i, 1); // 沒切到東西斷連擊
+                }
+            }
+            
+            if (level < 3) {
+                for (let i = enemies.length - 1; i >= 0; i--) {
+                    let e = enemies[i];
+                    if (e.type === 1) e.y += e.speed;
+                    else if (e.type === 2) { e.y += e.speed; e.x = e.startX + Math.sin(e.y * 0.02) * 50; } 
+                    
+                    drawEnemy(e);
+                    
+                    if (isColliding(player, e)) { hp--; enemies.splice(i, 1); if (hp <= 0) gameState = 2; continue; }
+
+                    let enemyDestroyed = false;
+                    for (let j = bullets.length - 1; j >= 0; j--) {
+                        if (isColliding(bullets[j], e)) { 
+                            enemies.splice(i, 1); bullets.splice(j, 1); score += 10; hitCombo++; 
+                            if (hitCombo >= 20) { jadeStormCount++; hitCombo = 0; } // 連發容易中，要求 20 連擊
+                            checkLevelProgress(); enemyDestroyed = true; break; 
+                        }
+                    }
+                    if (enemyDestroyed) continue;
+                    if (e.y > canvas.height + e.height / 2) { hp--; enemies.splice(i, 1); hitCombo = 0; if (hp <= 0) gameState = 2; }
+                }
+            }
+            
+            if (level === 3 && boss.active) {
+                boss.x += boss.speedX; boss.y += boss.speedY; 
+                if (boss.x - boss.width/2 < 0 || boss.x + boss.width/2 > canvas.width) boss.speedX *= -1;
+
+                ctx.fillStyle = boss.color;
+                // Boss 原石八邊形
+                ctx.beginPath(); ctx.moveTo(boss.x-boss.width/4, boss.y-boss.height/2); ctx.lineTo(boss.x+boss.width/4, boss.y-boss.height/2); ctx.lineTo(boss.x+boss.width/2, boss.y-boss.height/4); ctx.lineTo(boss.x+boss.width/2, boss.y+boss.height/4); ctx.lineTo(boss.x+boss.width/4, boss.y+boss.height/2); ctx.lineTo(boss.x-boss.width/4, boss.y+boss.height/2); ctx.lineTo(boss.x-boss.width/2, boss.y+boss.height/4); ctx.lineTo(boss.x-boss.width/2, boss.y-boss.height/4); ctx.fill();
+                
+                ctx.fillStyle = "#550000"; ctx.fillRect(boss.x - boss.width/2, boss.y - boss.height/2 - 25, boss.width, 10);
+                ctx.fillStyle = "#00FF00"; ctx.fillRect(boss.x - boss.width/2, boss.y - boss.height/2 - 25, boss.width * (boss.hp / boss.maxHp), 10);
+
+                for (let j = bullets.length - 1; j >= 0; j--) {
+                    if (isColliding(bullets[j], boss)) {
+                        bullets.splice(j, 1); boss.hp -= 1; score += 5; hitCombo++;
+                        if (hitCombo >= 20) { jadeStormCount++; hitCombo = 0; }
+                        if (boss.hp <= 0) { handleBossDeath(); break; }
+                    }
+                }
+                if (isColliding(player, boss) || boss.y + boss.height/2 > canvas.height - 20) { hp = 0; gameState = 2; }
+            }
+            
+            ctx.fillStyle="#00FF88"; ctx.textAlign="left"; ctx.font="20px sans-serif"; 
+            ctx.fillText("價值 (分): "+score, 15, 30); 
+            ctx.fillText(level === 3 ? "原石: " + bossConfigs[boss.index].name : "礦場深度: "+level, 15, 55);
+            ctx.fillStyle="#FF4444"; ctx.fillText("放大鏡耐久: "+hp, 15, 80); 
+            ctx.fillStyle="#DDFFDD"; ctx.fillText("翡翠風暴 (右鍵): " + jadeStormCount, 15, 115);
+            ctx.font="16px sans-serif"; ctx.fillText("切割連擊: " + hitCombo + "/20", 15, 135);
+        }
+        else if (gameState === 3) { 
+            ctx.fillStyle="#00FF88"; ctx.textAlign="center"; ctx.font="30px sans-serif"; 
+            ctx.fillText(level === 3 ? "WARNING: MASSIVE JADE!" : "AREA CLEARED!", canvas.width/2, canvas.height/2-20); 
+            ctx.fillStyle= level === 3 ? "#FF2222" : "#00FF88";
+            ctx.font="20px sans-serif"; ctx.fillText(level === 3 ? "發現極品巨型原石！" : "準備進入礦區 "+level, canvas.width/2, canvas.height/2+20); 
+            transitionTimer--; if(transitionTimer <= 0) {gameState = 1; player.x=canvas.width/2; player.y=canvas.height-80; isMouseDown = false;}
+        }
+        else if (gameState === 2) { 
+            ctx.fillStyle="#FF2222"; ctx.textAlign="center"; ctx.font="40px sans-serif"; ctx.fillText("破產", canvas.width/2, canvas.height/2-20); 
+            ctx.fillStyle="#00FF88"; ctx.font="20px sans-serif"; ctx.fillText("最終切割價值: "+score, canvas.width/2, canvas.height/2+30); 
+            ctx.fillText("按下 [Enter] 重新創業", canvas.width/2, canvas.height/2+70); 
+        }
+        else if (gameState === 4) { 
+            ctx.fillStyle="#00FFAA"; ctx.textAlign="center"; ctx.font="40px sans-serif"; ctx.fillText("財富自由！", canvas.width/2, canvas.height/2-20); 
+            ctx.fillStyle="#DDFFDD"; ctx.font="20px sans-serif"; ctx.fillText("帝王綠已被成功切割！", canvas.width/2, canvas.height/2+30); 
+            ctx.fillText("最終價值: "+score, canvas.width/2, canvas.height/2 + 65); 
+            ctx.fillText("按下 [Enter] 再次挑戰", canvas.width/2, canvas.height/2 + 105); 
+        }
+        requestAnimationFrame(gameLoop);
+    }
+
+    function handleBossDeath() {
+        score += 50; 
+        if (boss.index < 2) { initBoss(boss.index + 1); } 
+        else { boss.active = false; score = Math.max(score + 100, 350); gameState = 4; }
+    }
+
+    gameLoop();
+</script>
+</body>
+</html>
